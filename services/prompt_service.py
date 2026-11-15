@@ -4,7 +4,11 @@ BASE_URL = "http://127.0.0.1:8000"
 API_URL = f"{BASE_URL}/gerar"
 
 # O refinamento faz geração, análise e auditoria numa só chamada.
-TIMEOUT_REFINAMENTO = 300
+# Tempo máximo de espera, em segundos. A geração e o refinamento fazem
+# geração, análise e auditoria numa só chamada, e projetos maiores
+# levam vários minutos.
+TIMEOUT_GERACAO = 900
+TIMEOUT_REFINAMENTO = 900
 
 
 def receber_prompt(prompt):
@@ -12,7 +16,7 @@ def receber_prompt(prompt):
         resposta = requests.post(
             API_URL,
             json={"prompt": prompt},
-            timeout=120,
+            timeout=TIMEOUT_GERACAO,
         )
 
         resposta.raise_for_status()

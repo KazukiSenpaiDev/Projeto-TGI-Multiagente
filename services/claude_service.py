@@ -1,4 +1,5 @@
 import json
+import logging
 import anthropic
 from pathlib import PurePath, PureWindowsPath
 from dotenv import load_dotenv
@@ -7,8 +8,16 @@ load_dotenv()
 
 cliente = anthropic.Anthropic()
 
+# Registro do uso de tokens no terminal da API. Usa o logger do uvicorn,
+# que já exibe mensagens de nível INFO; sem o uvicorn, nada é exibido.
+logger = logging.getLogger("uvicorn.error")
 MODELO = "claude-sonnet-5-5"
-MAX_TOKENS = 16384
+MAX_TOKENS = 64000
+
+# Esforço do raciocínio do Claude no refinamento. O raciocínio conta no
+# limite de tokens da resposta; "medium" deixa espaço para o código.
+# A geração inicial usa o padrão do modelo.
+ESFORCO_REFINAMENTO = "medium"
 
 
 # Instruções da IA Desenvolvedora, usadas na geração e no refinamento.
@@ -195,12 +204,49 @@ def _extrair_projeto(resposta) -> dict:
 
     return projeto
 
+def _registrar_uso(resposta, esforco):
+    """Registra no terminal da API quantos tokens a chamada usou.
 
-def _chamar_claude(conteudo: str) -> dict:
-    """Envia uma mensagem ao Claude e devolve o projeto validado."""
+    Só números: nunca registra prompts nem código. Uma falha aqui não
+    deve interromper o fluxo.
+    """
+    try:
+        uso = resposta.usage
+        saida = uso.output_tokens
+        percentual = round(100 * saida / MAX_TOKENS)
+
+        logger.info(
+            "Claude: entrada=%s, saída=%s de %s (%s%%), parada=%s, esforço=%s",
+            uso.input_tokens,
+            saida,
+            MAX_TOKENS,
+            percentual,
+            resposta.stop_reason,
+            esforco or "padrão",
+        )
+
+    except Exception:  # noqa: BLE001 - o registro nunca deve quebrar o fluxo
+        logger.warning("Claude: não foi possível registrar o uso de tokens.")
+
+
+def _chamar_claude(conteudo: str, esforco: str = None) -> dict:
+    """Envia uma mensagem ao Claude e devolve o projeto validado.
+
+    esforco: nível de esforço do raciocínio (por exemplo, "medium").
+    Sem valor, vale o padrão do modelo.
+    """
+
+    opcoes = {}
+
+    if esforco is not None:
+        opcoes["output_config"] = {"effort": esforco}
 
     try:
-        resposta = cliente.messages.create(
+        # Streaming: o SDK recusa chamadas sem streaming quando o
+        # max_tokens é alto (resposta estimada em mais de 10 minutos).
+        # get_final_message() devolve a mensagem completa, no mesmo
+        # formato do create(), então _extrair_projeto não muda.
+        with cliente.messages.stream(
             model=MODELO,
             max_tokens=MAX_TOKENS,
             messages=[
@@ -209,7 +255,9 @@ def _chamar_claude(conteudo: str) -> dict:
                     "content": conteudo
                 }
             ],
-        )
+            **opcoes,
+        ) as fluxo:
+            resposta = fluxo.get_final_message()
 
     except anthropic.AuthenticationError as erro:
         raise RuntimeError(
@@ -236,6 +284,8 @@ def _chamar_claude(conteudo: str) -> dict:
         raise RuntimeError(
             "A API do Claude retornou um erro ao processar a solicitação."
         ) from erro
+
+    _registrar_uso(resposta, esforco)
 
     return _extrair_projeto(resposta)
 
@@ -344,5 +394,6 @@ def refinar_codigo(
         INSTRUCOES_DESENVOLVEDOR
         + INSTRUCOES_REFINAMENTO
         + MARCADOR_DADOS
-        + dados_json
+        + dados_json,
+        esforco=ESFORCO_REFINAMENTO,
     )
