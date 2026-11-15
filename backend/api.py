@@ -2,20 +2,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import logging
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from services.claude_service import gerar_codigo
-from services.project_storage import (
-    salvar_projeto,
-    obter_pasta_arquivos,
-    gravar_resultado
-)
-from services.analysis_service import analisar_projeto
-from services.normalization_service import normalizar_resultados_projeto
-from services.openai_service import auditar_projeto
+from services.fluxo_service import executar_geracao
 from services.historico_service import (
     ProjetoInvalidoError,
     carregar_projeto,
@@ -28,8 +19,6 @@ from services.refinamento_service import (
 )
 
 app = FastAPI()
-
-logger = logging.getLogger(__name__)
 
 
 class PromptRequest(BaseModel):
@@ -50,23 +39,11 @@ class RefinamentoRequest(BaseModel):
 
 @app.post("/gerar")
 def gerar_projeto(dados: PromptRequest):
+    # As etapas (gerar, salvar, analisar, normalizar, auditar e gravar)
+    # estão em services/fluxo_service.py. Aqui ficam apenas a validação
+    # da entrada e a tradução dos erros em códigos HTTP.
     try:
-        codigo_gerado = gerar_codigo(dados.prompt)
-
-        pasta_projeto = salvar_projeto(codigo_gerado, dados.prompt)
-
-        resultados_brutos = analisar_projeto(
-            str(obter_pasta_arquivos(pasta_projeto))
-        )
-
-        resultados_analise = normalizar_resultados_projeto(
-            resultados_brutos
-        )
-
-        diagnostico = auditar_projeto(
-            codigo_gerado,
-            resultados_analise
-        )
+        return executar_geracao(dados.prompt)
 
     except RuntimeError as erro:
         raise HTTPException(
@@ -85,28 +62,6 @@ def gerar_projeto(dados: PromptRequest):
             status_code=500,
             detail="Não foi possível salvar os arquivos do projeto."
         ) from erro
-
-    # A auditoria já foi concluída (e paga). Uma falha ao gravar o
-    # histórico não deve descartar o resultado: ela é registrada no
-    # terminal da API e sinalizada na resposta.
-    try:
-        gravar_resultado(pasta_projeto, resultados_analise, diagnostico)
-        historico_salvo = True
-
-    except (OSError, TypeError, ValueError):
-        logger.exception("Não foi possível gravar o resultado no histórico.")
-        historico_salvo = False
-
-    return {
-        "message": "Projeto gerado e salvo com sucesso!",
-        "Prompt_recebido": dados.prompt,
-        "codigo_gerado": codigo_gerado,
-        "projeto_id": pasta_projeto.name,
-        "numero_versao": 1,
-        "resultados_analise": resultados_analise,
-        "diagnostico": diagnostico,
-        "historico_salvo": historico_salvo
-    }
 
 
 @app.get("/projetos")
