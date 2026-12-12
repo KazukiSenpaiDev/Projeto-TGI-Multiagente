@@ -768,13 +768,13 @@ essa decisão em nome dele.
 
 
 def _executar_auditoria(dados_json: str) -> dict:
-    """Envia os dados (já em texto JSON) ao GPT-5 mini e valida o retorno."""
+    """Envia os dados (já em texto JSON) ao gpt-6.1-terra e valida o retorno."""
 
     try:
         cliente = OpenAI()
 
         resposta = cliente.responses.create(
-            model="gpt-5-mini",
+            model="gpt-6.1-terra",
             instructions=INSTRUCOES_AUDITOR,
             input=(
                 "Realize a auditoria técnica do projeto utilizando "
